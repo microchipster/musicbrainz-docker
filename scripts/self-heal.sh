@@ -11,8 +11,9 @@
 #          rare)           directory and rebuild search from the verified local
 #                          backup cache via ./setup-musicbrainz. The wipe clears
 #                          lost ZooKeeper coordination state, not source data.
-# Tier 2 only runs after 3 consecutive failed verifications and at most once
-# per day. Set MUSICBRAINZ_AUTO_HEAL=0 to disable all healing actions.
+# Tier 2 only runs after 3 consecutive failed verifications, at most once
+# per day, and never while a setup-musicbrainz or replication run is active.
+# Set MUSICBRAINZ_AUTO_HEAL=0 to disable all healing actions.
 
 set -uo pipefail
 
@@ -29,10 +30,22 @@ VERIFY_LOG="$STATE_DIR/self-heal-verify.log"
 TIER2_AFTER_FAILURES="${MUSICBRAINZ_SELFHEAL_TIER2_AFTER_FAILURES:-3}"
 TIER1_MAX_WAIT="${MUSICBRAINZ_SELFHEAL_TIER1_MAX_WAIT:-14400}"
 
+COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-$(basename "$REPO_DIR")}"
+
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG_FILE"; }
 
 solrdata_dir() {
-  docker volume inspect -f '{{ index .Options "device" }}' musicbrainz-docker_solrdata 2> /dev/null
+  docker volume inspect -f '{{ index .Options "device" }}' "${COMPOSE_PROJECT_NAME}_solrdata" 2> /dev/null
+}
+
+data_dir() {
+  local recorded
+  recorded="$(cat "$STATE_DIR/data-dir" 2> /dev/null)"
+  if [ -n "$recorded" ] && [ -d "$recorded" ]; then
+    printf '%s\n' "$recorded"
+  else
+    printf '%s\n' "$(dirname "$(realpath -m "$(solrdata_dir)")")"
+  fi
 }
 
 pause_indexer() { docker compose stop indexer > /dev/null 2>&1 || :; }
@@ -57,6 +70,30 @@ replication_sequence() {
     "SELECT current_replication_sequence FROM musicbrainz.replication_control ORDER BY id DESC LIMIT 1" 2> /dev/null
 }
 
+replication_running() {
+  docker compose exec -T musicbrainz sh -c 'ps -ef 2> /dev/null | grep -q "[L]oadReplicationChanges"' > /dev/null 2>&1
+}
+
+setup_lock_path() {
+  printf '%s/setup.lock\n' "$(data_dir)"
+}
+
+setup_running() {
+  # A running setup-musicbrainz holds an exclusive flock on
+  # <data-dir>/setup.lock. Rebuilding (wiping solrdata) underneath a setup run
+  # would corrupt it, so either signal meaning "running" defers Tier 2.
+  if pgrep -f 'bash [.]/setup-musicbrainz' > /dev/null 2>&1; then
+    return 0
+  fi
+  local lock
+  lock="$(setup_lock_path)"
+  [ -f "$lock" ] || return 1
+  if ! flock -n "$lock" true > /dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
 tier1_catch_up_replication() {
   log "Tier 1: replication is stale; running catch-up with the indexer paused"
   pause_indexer
@@ -66,19 +103,19 @@ tier1_catch_up_replication() {
     return
   }
 
-  local last="" current stalls=0 waited=0
+  # Wait for the replication process to exit. The sequence alone is not a
+  # completion signal: a large packet can hold it still for many minutes, and
+  # treating that as "finished" would re-enable indexing while the run is still
+  # toggling it off per packet.
+  local current waited=0
   while [ "$waited" -lt "$TIER1_MAX_WAIT" ]; do
     sleep 300
     waited=$((waited + 300))
-    current="$(replication_sequence)"
-    if [ -n "$current" ] && [ "$current" = "$last" ]; then
-      stalls=$((stalls + 1))
-      [ "$stalls" -ge 2 ] && break
-    else
-      stalls=0
+    if ! replication_running; then
+      break
     fi
-    last="$current"
-    log "Tier 1: catch-up in progress (sequence ${current:-unknown})"
+    current="$(replication_sequence)"
+    log "Tier 1: catch-up in progress (sequence ${current:-unknown}, waited ${waited}s)"
   done
 
   docker compose exec -T musicbrainz /usr/local/bin/enable-sir-indexing.sh > /dev/null 2>&1 || :
@@ -90,14 +127,31 @@ tier2_rebuild_search() {
   log "Tier 2: rebuilding Solr from the verified backup cache (search-only downtime, ~3-4h)"
 
   local solrdata wipe_dir
-  solrdata="$(solrdata_dir)"
+  # Prefer the data root recorded by setup-musicbrainz: resolving the volume
+  # device needs docker socket access, which a systemd user service may lack
+  # (docker group membership is not always inherited by the user manager).
+  solrdata=""
+  if [ -n "$(data_dir)" ] && [ -d "$(data_dir)/solrdata" ]; then
+    solrdata="$(data_dir)/solrdata"
+  else
+    solrdata="$(solrdata_dir)"
+  fi
   if [ -z "$solrdata" ] || [ ! -d "$solrdata" ]; then
-    log "Tier 2: could not resolve the solrdata bind-mount device; aborting"
+    log "Tier 2: could not resolve the solrdata bind-mount device (docker socket access or data root?); aborting"
     return
   fi
 
   if ! sudo -n true 2> /dev/null; then
     log "Tier 2: passwordless sudo unavailable; cannot wipe $solrdata; aborting"
+    return
+  fi
+
+  if setup_running; then
+    log "Tier 2: a setup-musicbrainz run is in progress; aborting to protect it"
+    return
+  fi
+  if replication_running; then
+    log "Tier 2: a replication run started; aborting to protect the mirror"
     return
   fi
 
@@ -125,7 +179,7 @@ tier2_rebuild_search() {
   fi
 
   log "Tier 2: running ./setup-musicbrainz to rebuild and verify search"
-  if ./setup-musicbrainz "$token" "$(dirname "$wipe_dir")" >> "$LOG_FILE" 2>&1; then
+  if ./setup-musicbrainz "$token" "$(data_dir)" >> "$LOG_FILE" 2>&1; then
     log "Tier 2: rebuild completed and verified"
     printf '0\n' > "$FAIL_COUNTER"
   else
@@ -162,7 +216,7 @@ main() {
 
   tier0_restart_indexing
 
-  if grep -aq 'Replication is stale' "$VERIFY_LOG"; then
+  if grep -aqE 'Replication is stale|Replication is behind upstream' "$VERIFY_LOG"; then
     tier1_catch_up_replication
     return
   fi
@@ -173,6 +227,14 @@ main() {
     last_wipe="$(cat "$WIPE_STAMP" 2> /dev/null || echo never)"
     if [ "$last_wipe" = "$today" ]; then
       log "Tier 2: already rebuilt today; waiting for the next window"
+      return
+    fi
+    if replication_running; then
+      log "Tier 2: a replication run is in progress; deferring the rebuild"
+      return
+    fi
+    if setup_running; then
+      log "Tier 2: a setup-musicbrainz run is in progress; deferring the rebuild"
       return
     fi
     tier2_rebuild_search
