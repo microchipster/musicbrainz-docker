@@ -52,7 +52,28 @@ pause_indexer() { docker compose stop indexer > /dev/null 2>&1 || :; }
 
 resume_indexer() { docker compose up -d --no-build indexer > /dev/null 2>&1 || :; }
 
+indexer_busy() {
+  # A large entity refresh (e.g. a release-group expansion over ~300k rows)
+  # can take much longer than the 180s verify probe. Restarting it resets the
+  # work and increments the row's attempt count, so "backlog did not shrink
+  # during the probe" is not by itself a wedge. Treat sustained indexer CPU
+  # as progress.
+  local container cpu
+  container="$(docker compose ps -q indexer 2> /dev/null)" || return 1
+  [ -n "$container" ] || return 1
+  docker stats --no-stream --format '{{.CPUPerc}}' "$container" > /dev/null 2>&1 || return 1
+  cpu="$(docker stats --no-stream --format '{{.CPUPerc}}' "$container" 2> /dev/null | tr -d '%')"
+  case "$cpu" in
+    ''|*[!0-9.]*) return 1 ;;
+  esac
+  awk -v cpu="$cpu" 'BEGIN { exit !(cpu + 0 >= 20) }'
+}
+
 tier0_restart_indexing() {
+  if indexer_busy; then
+    log "Tier 0: indexer is actively processing a backlog; not restarting"
+    return 0
+  fi
   log "Tier 0: restarting live indexing"
   resume_indexer
   # 2026-10-25: `up -d` is a no-op when the container already runs, so a
@@ -226,6 +247,10 @@ main() {
   fi
 
   if [ "$failures" -ge "$TIER2_AFTER_FAILURES" ]; then
+    if indexer_busy; then
+      log "Tier 2: indexer is still processing a large refresh; deferring the rebuild"
+      return
+    fi
     local today last_wipe
     today="$(date '+%F')"
     last_wipe="$(cat "$WIPE_STAMP" 2> /dev/null || echo never)"
