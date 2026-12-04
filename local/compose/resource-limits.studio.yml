@@ -39,5 +39,8 @@ services:
     cpu_shares: 256
     blkio_config:
       weight: 200
-    mem_limit: 256m
-    memswap_limit: 256m
+    # 2026-11-20: same wedge as mb-primary - a full cache cannot fork an RDB and every
+    # write throws MISCONF. Pure cache: no snapshots, LRU inside a budget.
+    mem_limit: 384m
+    memswap_limit: 384m
+    command: valkey-server --save "" --maxmemory 256mb --maxmemory-policy allkeys-lru
