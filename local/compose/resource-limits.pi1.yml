@@ -1,27 +1,52 @@
-# Pi1 backup mirror: sized to coexist with yacy (~4GB).
+# Pi1 runs the full stack alongside yacy and kiwix. The budget below is about
+# *cache residency*, not just caps: the host has 8 GB and the DB was re-reading
+# 14 TB from NVMe because crawler/zim reads kept evicting its pages. A bigger
+# shared_buffers plus NVMe-shaped IO settings cut the random reads that collide
+# with yacy instead of just rationing CPU (2026-11-15).
 services:
   db:
-    mem_limit: 1g
-    memswap_limit: 1g
+    mem_limit: 2g
+    memswap_limit: 2g
     shm_size: "1GB"
-    command: postgres -c "shared_buffers=512MB" -c "maintenance_work_mem=128MB" -c "wal_compression=on" -c "max_wal_size=4GB" -c "checkpoint_timeout=30min" -c "checkpoint_completion_target=0.9" -c "max_parallel_maintenance_workers=0" -c "max_parallel_workers_per_gather=0" -c "max_parallel_workers=0" -c "jit=off" -c "listen_addresses=*"
+    # Low block-IO weight = high share: the DB always wins a contended queue.
+    blkio_config:
+      weight: 800
+    command: postgres -c "shared_buffers=1GB" -c "effective_io_concurrency=256" -c "random_page_cost=1.1" -c "maintenance_work_mem=128MB" -c "wal_compression=on" -c "max_wal_size=4GB" -c "checkpoint_timeout=30min" -c "checkpoint_completion_target=0.9" -c "max_parallel_maintenance_workers=0" -c "max_parallel_workers_per_gather=0" -c "max_parallel_workers=0" -c "jit=off" -c "listen_addresses=*"
   search:
-    mem_limit: 3g
-    memswap_limit: 3g
+    mem_limit: 2560m
+    memswap_limit: 2560m
     environment:
       SOLR_HEAP: 1g
       SOLR_OPTS: "-Dsolr.sharedLib=/usr/lib/mbsssss/lib -Xmx1g -Dcollections.api.async.timeout=3600000"
   musicbrainz:
-    mem_limit: 1g
-    memswap_limit: 1g
+    blkio_config:
+      weight: 700
+    # 2026-11-15: 3 Starlet workers + 1g let a GPTBot burst pin every worker on
+    # multi-minute DB IO reads, so the whole site stalled while CPU sat idle.
+    # 4 workers + 1.5g: 6 at 1536m was OOM-killed at the limit, and each
+    # worker holds a heavy browse query open, so fewer means fewer concurrent
+    # scans. Cache residency (below) is what actually removed the stall.
+    # 2026-11-20: 4 workers x ~400MB RSS is 1.6G and the web app wedged above
+    # the 1536m cap (log silence, no OOM kill, /ws/2 timing out at 10s while
+    # Solr answered in 0.3s). Cap raised; the search cgroup gives back 0.5G.
+    mem_limit: 2560m
+    memswap_limit: 2560m
     environment:
-      MUSICBRAINZ_SERVER_PROCESSES: "3"
+      # 4 workers: each one holds a heavy browse query open, so fewer workers
+      # means fewer concurrent table scans fighting the crawler for NVMe.
+      MUSICBRAINZ_SERVER_PROCESSES: "4"
   indexer:
+    blkio_config:
+      weight: 500
     # 2026-10-25: 500m was too small. SIR's pool workers reach ~370-380MB RSS;
     # the cgroup OOM killer killed them mid-task and Pool.imap never completes,
     # silently wedging live indexing for hours (container stayed "up").
-    mem_limit: 1g
-    memswap_limit: 1g
+    mem_limit: 768m
+    memswap_limit: 768m
   valkey:
-    mem_limit: 128m
-    memswap_limit: 128m
+    # 2026-11-20: 128m filled exactly, the RDB fork then failed and every
+    # request threw MISCONF Valkey is unable to persist. It is a pure cache, so
+    # snapshotting is off and eviction is LRU inside a real budget.
+    mem_limit: 384m
+    memswap_limit: 384m
+    command: valkey-server --save "" --maxmemory 256mb --maxmemory-policy allkeys-lru
