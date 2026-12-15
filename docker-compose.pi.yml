@@ -1,0 +1,38 @@
+# Memory shape for an 8 GB single-board host that also runs the app which
+# queries MusicBrainz. Without limits the four Java services grow until the
+# kernel has ~300 MB left and every neighbour (crawl4ai) starts refusing work.
+#
+# Usage: docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
+#
+# The sums are deliberate: 4.75 GB of limits inside 8 GB leaves ~1.5 GB for the
+# kernel, page cache and the recommender, on top of crawl4ai's own 1536m.
+# `memswap_limit: 0` means "same as mem_limit": no swap headroom, so a JVM
+# that hits its ceiling fails fast instead of dragging the box into swap.
+services:
+  db:
+    mem_limit: 1g
+    memswap_limit: 0
+    shm_size: 256m
+  # The web tier is the heap-heavy one (`-Xmx1100m` plus metaspace and
+  # threads): 1.5 GiB sat at 99 % and would OOM around a burst.
+  musicbrainz:
+    mem_limit: 2g
+    memswap_limit: 0
+    environment:
+      # Default max heap is 25% of RAM (2 GB here) and never shrinks.
+      - JAVA_TOOL_OPTIONS=-Xmx1100m
+      - MUSICBRAINZ_SERVER_PROCESSES=${MUSICBRAINZ_SERVER_PROCESSES:-6}
+      - SOLR_HEAP=${MUSICBRAINZ_SOLR_HEAP:-1g}
+  indexer:
+    mem_limit: 768m
+    memswap_limit: 0
+    environment:
+      - JAVA_TOOL_OPTIONS=-Xmx640m
+  # Solr pins `-Xmx1g` in SOLR_OPTS (the heap env alone does not shrink it),
+  # so 1536m is the real requirement: heap plus metaspace and index buffers.
+  search:
+    mem_limit: 1536m
+    memswap_limit: 0
+  valkey:
+    mem_limit: 256m
+    memswap_limit: 0
