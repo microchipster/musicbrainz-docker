@@ -106,6 +106,24 @@ A **failing** verify means: check containers, then `self-heal.log`, then the
 playbooks in `handoff.md` §5. Do not wipe `solrdata` by hand without reading §7
 and confirming `solrdump` is intact.
 
+## 3a. Memory shape on this box
+
+mb-primary is 8 GB and also hosts crawl4ai and the recommender's other neighbours.
+Unlimited JVMs grew until the kernel had ~300 MB left, at which point crawl4ai
+refused crawls ("Memory at 96 %") and scrapers failed host-wide (2026-12-15).
+
+The limits live in `docker-compose.pi.yml` (4.75 GB total: db 1g, musicbrainz
+1536m, indexer 1g with `-Xmx640m`, search 1536m with a 1g heap, valkey 256m),
+so always bring the stack up with both files:
+
+```bash
+command docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d
+./verify-musicbrainz --scope search
+```
+
+`MUSICBRAINZ_SOLR_HEAP` (default 2g, 1g here) is the knob if Search gets slow.
+Changing it needs `--force-recreate search`.
+
 ## 4. Restart playbook (the one that bit us)
 
 **2026-12-08:** the MB web container had been wedged for ~3 days. The DB was at

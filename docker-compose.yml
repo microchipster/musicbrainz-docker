@@ -87,7 +87,9 @@ services:
         max-file: "10"
     restart: unless-stopped
     environment:
-      - SOLR_HEAP=2g
+      # 2g is fine on a dedicated box; an 8 GB box shared with the app that
+      # queries Search needs a smaller heap. Set MUSICBRAINZ_SOLR_HEAP.
+      - SOLR_HEAP=${MUSICBRAINZ_SOLR_HEAP:-2g}
       - LOG4J_FORMAT_MSG_NO_LOOKUPS=true
     expose:
       - "8983"
