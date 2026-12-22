@@ -82,8 +82,10 @@ if ! git rebase "$upstream/$branch"; then
 fi
 log_line "rebase clean at $(git rev-parse --short HEAD)"
 
+# `-O extglob`: two admin upgrade scripts use extglob patterns that plain -n
+# cannot parse.
 while read -r script; do
-  bash -n "$script" || die "syntax error in $script after rebase"
+  bash -O extglob -n "$script" || die "syntax error in $script after rebase"
 done < <(git ls-files '*.sh' 'setup-musicbrainz' 'verify-musicbrainz' 'deploy-musicbrainz')
 
 if [ -f .env ]; then
