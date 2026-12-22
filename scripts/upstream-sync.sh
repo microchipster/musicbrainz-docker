@@ -14,6 +14,13 @@
 #   MUSICBRAINZ_SYNC_TOKEN_FILE file holding the metabrainz access token
 #   MUSICBRAINZ_SYNC_BRANCH     branch to keep rebased (default: master)
 #   MUSICBRAINZ_SYNC_UPSTREAM   upstream remote (default: upstream)
+#   MUSICBRAINZ_SYNC_HOOKSHOT_URL  Matrix hookshot webhook for alerts (config)
+#
+# Deployment values live in
+#   ${XDG_CONFIG_HOME:-~/.config}/musicbrainz-docker/upstream-sync.env
+# and state (log, lock) in
+#   ${XDG_STATE_HOME:-~/.local/state}/musicbrainz-docker
+# Environment variables set on the command line win over the file.
 #
 #   --dry-run  fetch and report, change nothing
 #
@@ -21,18 +28,28 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+xdg_config="${XDG_CONFIG_HOME:-$HOME/.config}"
+xdg_state="${XDG_STATE_HOME:-$HOME/.local/state}"
+config_file="${MUSICBRAINZ_SYNC_CONFIG:-$xdg_config/musicbrainz-docker/upstream-sync.env}"
+if [ -f "$config_file" ]; then
+  # shellcheck disable=SC1090
+  set -a
+  . "$config_file"
+  set +a
+fi
+
 upstream="${MUSICBRAINZ_SYNC_UPSTREAM:-upstream}"
 branch="${MUSICBRAINZ_SYNC_BRANCH:-master}"
 target="${MUSICBRAINZ_SYNC_TARGET:-mb-primary}"
 target_dir="${MUSICBRAINZ_SYNC_TARGET_DIR:-$HOME/src/repos/musicbrainz-docker}"
 data_dir="${MUSICBRAINZ_SYNC_DATA_DIR:-/media/cloud_storage/musicbrainz}"
-token_file="${MUSICBRAINZ_SYNC_TOKEN_FILE:-local/secrets/metabrainz_access_token}"
+token_file="${MUSICBRAINZ_SYNC_TOKEN_FILE:-$HOME/src/repos/musicbrainz-docker/local/secrets/metabrainz_access_token}"
 deploy="${MUSICBRAINZ_SYNC_DEPLOY:-0}"
 
 dry_run=0
 [ "${1:-}" = "--dry-run" ] && dry_run=1
 
-state_dir="local/state"
+state_dir="${MUSICBRAINZ_SYNC_STATE_DIR:-$xdg_state/musicbrainz-docker}"
 log="$state_dir/upstream-sync.log"
 mkdir -p "$state_dir"
 
@@ -43,9 +60,22 @@ log_line() {
 alert() {
   local urgency="$1"
   shift
-  log_line "ALERT: $*"
+  local text="musicbrainz-docker upstream sync: $*"
+  log_line "ALERT: $text"
+  if [ -n "${MUSICBRAINZ_SYNC_HOOKSHOT_URL:-}" ]; then
+    local payload
+    payload="$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$text" 2>/dev/null || true)"
+    if [ -n "$payload" ] && curl -fsS --max-time 15 -X POST \
+        -H 'Content-Type: application/json' --data "$payload" \
+        "$MUSICBRAINZ_SYNC_HOOKSHOT_URL" >/dev/null 2>&1; then
+      log_line "alert delivered to matrix hookshot"
+      return 0
+    fi
+    log_line "WARNING: matrix hookshot delivery failed"
+  fi
+  # Desktop notify is only a fallback: nobody reads it overnight.
   if command -v notify >/dev/null 2>&1; then
-    notify -u "$urgency" "musicbrainz-docker upstream sync: $*" || true
+    notify -u "$urgency" "$text" || true
   fi
 }
 
