@@ -1,0 +1,11 @@
+# Daily, after the 03:00 UTC replication window finishes.
+[Unit]
+Description=Daily MusicBrainz Docker upstream sync
+
+[Timer]
+OnCalendar=*-*-* 06:40:00
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target
