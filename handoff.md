@@ -31,10 +31,13 @@ deploy or failed verify all alert and leave the tree untouched.
 ./scripts/install-upstream-sync.sh --no-deploy
 ```
 
-Targets and paths live in `local/state/upstream-sync.env`
-(`MUSICBRAINZ_SYNC_TARGET`, `_TARGET_DIR`, `_DATA_DIR`, `_TOKEN_FILE`,
-`_DEPLOY`). The timer fires at 06:40 UTC, after the replication window. Log at
-`local/state/upstream-sync.log`.
+Deployment config lives in XDG config:
+`${XDG_CONFIG_HOME:-~/.config}/musicbrainz-docker/upstream-sync.env`
+(`MUSICBRAINZ_SYNC_HOOKSHOT_URL`, `_TARGET`, `_TARGET_DIR`, `_DATA_DIR`,
+`_TOKEN_FILE`, `_DEPLOY`). Alerts go to the Matrix hookshot webhook when set
+(falling back to desktop `notify` only if unset or delivery fails). The timer
+fires at 06:40 UTC, after the replication window; log and lock are under
+`${XDG_STATE_HOME:-~/.local/state}/musicbrainz-docker/`.
 
 ---
 

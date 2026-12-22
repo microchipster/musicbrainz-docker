@@ -9,7 +9,8 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=@REPO_DIR@
 Environment=MUSICBRAINZ_SYNC_DEPLOY=@SYNC_DEPLOY@
-EnvironmentFile=-@REPO_DIR@/local/state/upstream-sync.env
+# Deployment config: MUSICBRAINZ_SYNC_HOOKSHOT_URL, target/paths/token.
+EnvironmentFile=-@CONFIG_DIR@/musicbrainz-docker/upstream-sync.env
 ExecStart=@REPO_DIR@/scripts/upstream-sync.sh
 TimeoutStartSec=2h
 Nice=10
