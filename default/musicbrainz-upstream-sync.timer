@@ -1,9 +1,10 @@
-# Daily, after the 03:00 UTC replication window finishes.
+# Daily, after the 03:00 UTC replication window finishes. UTC is explicit so
+# the schedule does not drift with the workstation timezone.
 [Unit]
 Description=Daily MusicBrainz Docker upstream sync
 
 [Timer]
-OnCalendar=*-*-* 06:40:00
+OnCalendar=*-*-* 06:40:00 UTC
 Persistent=true
 RandomizedDelaySec=600
 
