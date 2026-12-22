@@ -1,0 +1,15 @@
+# Rebase this fork onto upstream, then deploy when the rebase is clean.
+# Install: scripts/install-upstream-sync.sh (units land in the user manager).
+[Unit]
+Description=MusicBrainz Docker upstream sync and redeploy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO_DIR@
+Environment=MUSICBRAINZ_SYNC_DEPLOY=@SYNC_DEPLOY@
+EnvironmentFile=-@REPO_DIR@/local/state/upstream-sync.env
+ExecStart=@REPO_DIR@/scripts/upstream-sync.sh
+TimeoutStartSec=2h
+Nice=10
