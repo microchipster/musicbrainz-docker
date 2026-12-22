@@ -1,0 +1,11 @@
+# Nightly MusicBrainz Solr standby sync (mb-primary -> standby /media/standby).
+[Unit]
+Description=Nightly MusicBrainz Solr standby sync
+
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=true
+RandomizedDelaySec=900
+
+[Install]
+WantedBy=timers.target

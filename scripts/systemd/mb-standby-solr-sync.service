@@ -1,0 +1,12 @@
+# MusicBrainz Solr standby sync (mb-primary -> standby /media/standby).
+# Source of truth: musicbrainz-docker/scripts/systemd/. Install to
+# /etc/systemd/system/ on the standby host (see scripts/mb-standby-solr-sync.sh).
+[Unit]
+Description=MusicBrainz Solr standby sync (mb-primary -> standby /media/standby)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/bin/flock -n /run/lock/mb-standby-solr-sync.lock /home/user/src/repos/musicbrainz-docker/scripts/mb-standby-solr-sync.sh
