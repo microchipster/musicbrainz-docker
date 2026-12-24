@@ -8,7 +8,7 @@
 # script serves another host or another branch.
 #
 #   MUSICBRAINZ_SYNC_DEPLOY=0   rebase only, never deploy (default 0)
-#   MUSICBRAINZ_SYNC_TARGET     ssh target for deploy/verify (default: mb-primary)
+#   MUSICBRAINZ_SYNC_TARGET     ssh target for deploy/verify (default: pi1)
 #   MUSICBRAINZ_SYNC_TARGET_DIR repository path on the target
 #   MUSICBRAINZ_SYNC_DATA_DIR   data root on the target
 #   MUSICBRAINZ_SYNC_TOKEN_FILE file holding the metabrainz access token
@@ -40,7 +40,7 @@ fi
 
 upstream="${MUSICBRAINZ_SYNC_UPSTREAM:-upstream}"
 branch="${MUSICBRAINZ_SYNC_BRANCH:-master}"
-target="${MUSICBRAINZ_SYNC_TARGET:-mb-primary}"
+target="${MUSICBRAINZ_SYNC_TARGET:-pi1}"
 target_dir="${MUSICBRAINZ_SYNC_TARGET_DIR:-$HOME/src/repos/musicbrainz-docker}"
 data_dir="${MUSICBRAINZ_SYNC_DATA_DIR:-/media/cloud_storage/musicbrainz}"
 token_file="${MUSICBRAINZ_SYNC_TOKEN_FILE:-$HOME/src/repos/musicbrainz-docker/local/secrets/metabrainz_access_token}"
@@ -94,23 +94,33 @@ fi
 git fetch --prune "$upstream" || die "git fetch from $upstream failed"
 
 behind=$(git rev-list --count "HEAD..$upstream/$branch")
+head_rev="$(git rev-parse HEAD)"
+deployed_rev_file="$state_dir/deployed-rev"
 if [ "$behind" -eq 0 ]; then
-  log_line "up to date with $upstream/$branch"
-  exit 0
-fi
+  if [ "$deploy" = "1" ] && { [ ! -f "$deployed_rev_file" ] || [ "$(cat "$deployed_rev_file")" != "$head_rev" ]; }; then
+    log_line "upstream is current at $(git rev-parse --short HEAD), but the last deploy is unrecorded; deploying"
+    if [ "$dry_run" -eq 1 ]; then
+      log_line "dry run: deploy pending"
+      exit 0
+    fi
+  else
+    log_line "up to date with $upstream/$branch"
+    exit 0
+  fi
+else
+  log_line "upstream has $behind new commit(s); rebasing $branch onto $upstream/$branch"
+  if [ "$dry_run" -eq 1 ]; then
+    git log --oneline "HEAD..$upstream/$branch" | sed 's/^/  /' | tee -a "$log"
+    log_line "dry run: not rebasing"
+    exit 0
+  fi
 
-log_line "upstream has $behind new commit(s); rebasing $branch onto $upstream/$branch"
-if [ "$dry_run" -eq 1 ]; then
-  git log --oneline "HEAD..$upstream/$branch" | sed 's/^/  /' | tee -a "$log"
-  log_line "dry run: not rebasing"
-  exit 0
+  if ! git rebase "$upstream/$branch"; then
+    git rebase --abort || true
+    die "rebase conflicted and was aborted; resolve by hand"
+  fi
+  log_line "rebase clean at $(git rev-parse --short HEAD)"
 fi
-
-if ! git rebase "$upstream/$branch"; then
-  git rebase --abort || true
-  die "rebase conflicted and was aborted; resolve by hand"
-fi
-log_line "rebase clean at $(git rev-parse --short HEAD)"
 
 # `-O extglob`: two admin upgrade scripts use extglob patterns that plain -n
 # cannot parse.
@@ -137,4 +147,5 @@ log_line "verifying $target"
 if ! ssh "$target" "$target_dir/verify-musicbrainz"; then
   die "verification on $target failed after deploy"
 fi
+printf '%s\n' "$head_rev" > "$deployed_rev_file"
 log_line "deployed and verified at $(git rev-parse --short HEAD)"

@@ -25,7 +25,7 @@ if [ ! -f "$config_file" ]; then
 # Deployment config for musicbrainz-docker upstream sync.
 # Keep secrets out of the repository.
 # MUSICBRAINZ_SYNC_HOOKSHOT_URL=https://matrix.example/hookshot/webhooks/webhook/<id>
-# MUSICBRAINZ_SYNC_TARGET=mb-primary
+# MUSICBRAINZ_SYNC_TARGET=pi1
 # MUSICBRAINZ_SYNC_TARGET_DIR=/home/user/src/repos/musicbrainz-docker
 # MUSICBRAINZ_SYNC_DATA_DIR=/media/cloud_storage/musicbrainz
 # MUSICBRAINZ_SYNC_TOKEN_FILE=/home/user/src/repos/musicbrainz-docker/local/secrets/metabrainz_access_token
