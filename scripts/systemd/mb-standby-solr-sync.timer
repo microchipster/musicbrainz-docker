@@ -1,4 +1,4 @@
-# Nightly MusicBrainz Solr standby sync (mb-primary -> standby /media/standby).
+# Nightly MusicBrainz Solr standby sync (pi1 -> standby /media/standby).
 [Unit]
 Description=Nightly MusicBrainz Solr standby sync
 

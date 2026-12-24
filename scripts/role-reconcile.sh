@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MusicBrainz role reconcile — enforce exactly ONE hot database (2026-10-24).
 #
-# Runs on the canonical primary (mb-primary). When a promoted standby (standby) is up
+# Runs on the canonical primary (pi1). When a promoted standby (standby) is up
 # while the primary has also returned, both databases can be PRIMARY at the
 # same time (split-brain: two writable instances, two consumers). This script
 # detects that state and rewinds the PEER back to a streaming standby of the

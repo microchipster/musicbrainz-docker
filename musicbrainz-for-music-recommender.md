@@ -10,12 +10,12 @@ Solr rebuilds, and self-heal. This file tells you what the consumer calls, what
 
 ## 1. Current deployment reality
 
-The old `handoff.md` describes two mirrors (`localhost` primary, `mb-primary` backup).
-As of **2026-12-08** the stack runs on **mb-primary only**:
+The old `handoff.md` describes two mirrors (`localhost` primary, `pi1` backup).
+As of **2026-12-08** the stack runs on **pi1 only**:
 
 | Host | SSH | Role | Data root |
 |---|---|---|---|
-| `mb-primary` (192.0.2.155, mesh 192.0.2.x) | `ssh mb-primary` | Live mirror: DB + web + Solr + indexer | `/media/cloud_storage/musicbrainz` |
+| `pi1` (192.0.2.155, mesh 192.0.2.x) | `ssh pi1` | Live mirror: DB + web + Solr + indexer | `/media/cloud_storage/musicbrainz` |
 | `guava` / `localhost` | local | **Stack not deployed** — no `musicbrainz-docker` containers and no `/media/cloud_storage` | — |
 
 The repo on `guava` still contains the automation and the old host-specific
@@ -25,7 +25,7 @@ longer exists there.
 
 **Current verified state (2026-12-08 ~08:40 local / 15:40 UTC):**
 
-- `./verify-musicbrainz --scope full` on mb-primary: **passes**.
+- `./verify-musicbrainz --scope full` on pi1: **passes**.
 - Replication sequence **191087**, ingested `2026-12-08T03:01:09Z` (age ≈ 13 h,
   window 30 h). Upstream probe OK (upstream packet 191111 not published yet).
 - Search, artist lookup, artist search, and recent release search all answer.
@@ -41,7 +41,7 @@ Config lives in `~/.config/music-recommender/config.toml` on `media`
 
 ```toml
 musicbrainz_base_urls = [
-  "http://192.0.2.155:5000/ws/2",   # mb-primary LAN
+  "http://192.0.2.155:5000/ws/2",   # pi1 LAN
   "http://192.0.2.70:5000/ws/2",    # standby mirror
   "http://192.0.2.14:5000/ws/2",      # mesh
   "http://192.0.2.16:5000/ws/2",      # mesh
@@ -79,14 +79,14 @@ Contract points:
   Do not change 404/empty semantics without coordinating: the consumer relies on
   "not found" and "could not ask" being different outcomes.
 
-Expected failure behavior when mb-primary is down: the client tries the next base URL
+Expected failure behavior when pi1 is down: the client tries the next base URL
 (standby, mesh, public), then backs off/retries. It does not disable the artist.
 `music-recommender musicbrainz-health` reports the endpoint state; scheduled
 `ingest-all` tolerates mirror outages and continues enrichment next run.
 
 ## 3. Verify and monitor
 
-From the repo root on mb-primary:
+From the repo root on pi1:
 
 ```bash
 cd ~/src/repos/musicbrainz-docker
@@ -108,7 +108,7 @@ and confirming `solrdump` is intact.
 
 ## 3a. Memory shape on this box
 
-mb-primary is 8 GB and also hosts crawl4ai and the recommender's other neighbours.
+pi1 is 8 GB and also hosts crawl4ai and the recommender's other neighbours.
 Unlimited JVMs grew until the kernel had ~300 MB left, at which point crawl4ai
 refused crawls ("Memory at 96 %") and scrapers failed host-wide (2026-12-15).
 
@@ -146,10 +146,10 @@ Prefer restarting **during the day**, not before `03:00 UTC` (replication cron).
 Recreating `db` while replication runs is harmless to data but kills that run;
 next cron or self-heal Tier 1 catches up.
 
-## 5. mb-primary sizing (why the limits look odd)
+## 5. pi1 sizing (why the limits look odd)
 
-mb-primary is a Pi 5 with 8 GiB shared with yacy and kiwix. The profile in
-`local/compose/resource-limits.mb-primary.yml` is tuned for cache residency, not just
+pi1 is a Pi 5 with 8 GiB shared with yacy and kiwix. The profile in
+`local/compose/resource-limits.pi1.yml` is tuned for cache residency, not just
 caps:
 
 - `db` 2 GiB, `shared_buffers=1GB`, low block-IO weight (DB wins contested NVMe),
@@ -188,10 +188,10 @@ SELECT count(*) FROM sir.pending_data;
 
 ## 7. Deployment notes
 
-- mb-primary has **no git checkout**; it is deployed by rsync:
+- pi1 has **no git checkout**; it is deployed by rsync:
 
   ```bash
-  ./deploy-musicbrainz mb-primary ~/src/repos/musicbrainz-docker \
+  ./deploy-musicbrainz pi1 ~/src/repos/musicbrainz-docker \
       "$(head -1 local/secrets/metabrainz_access_token)" \
       /media/cloud_storage/musicbrainz
   ```
@@ -206,10 +206,10 @@ SELECT count(*) FROM sir.pending_data;
 
 ## 8. Open items on this handoff
 
-1. **Primary is decided: `mb-primary`.** `handoff.md` now documents mb-primary as the only
+1. **Primary is decided: `pi1`.** `handoff.md` now documents pi1 as the only
    production mirror; `guava`/`studio` is a development workstation and must not
    run the stack or its self-heal timer (the stale timer there was disabled on
-   2026-12-08). `vpnctl` publishes `musicbrainz.example.com` to mb-primary:5000 with
+   2026-12-08). `vpnctl` publishes `musicbrainz.example.com` to pi1:5000 with
    standby:5000 as the upstream backup.
 2. **Large-entity refresh.** `index_limit` is now 500k (release-group is ~299k)
    and self-heal skips restarts while the indexer is busy. Watch

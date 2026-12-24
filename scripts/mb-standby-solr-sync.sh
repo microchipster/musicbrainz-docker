@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MusicBrainz Solr standby sync (mb-primary -> standby /media/standby).
+# MusicBrainz Solr standby sync (pi1 -> standby /media/standby).
 #
 # Source of truth: musicbrainz-docker/scripts/mb-standby-solr-sync.sh.
 # Deployed to the standby host by `deploy-musicbrainz`; scheduled by the

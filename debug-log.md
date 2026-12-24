@@ -1,7 +1,7 @@
 # Debug log — MusicBrainz mirror fixes and manual repairs
 
 This is the operational history of the MusicBrainz mirror deployment on
-`localhost` and its backup mirror on `mb-primary`, written as a runbook: each entry
+`localhost` and its backup mirror on `pi1`, written as a runbook: each entry
 lists the symptom, the root cause, the exact commands a human can run to
 diagnose and repair it manually, and the permanent fix that was committed.
 
@@ -379,9 +379,9 @@ timer after the "install self-heal monitor" phase appears in the setup log.
 
 ---
 
-## 8. Self-heal ran but its docker commands failed (mb-primary)
+## 8. Self-heal ran but its docker commands failed (pi1)
 
-**Symptom.** On `mb-primary`, every self-heal run logged:
+**Symptom.** On `pi1`, every self-heal run logged:
 
 ```
 Tier 0: enable-sir-indexing failed (sir schema may be absent; ignoring)
@@ -396,10 +396,10 @@ ssh session worked fine.
 **Diagnose and fix.**
 
 ```sh
-ssh mb-primary 'getent group docker'                      # user is a member
-ssh mb-primary 'systemd-run --user --wait --pipe --quiet /usr/bin/id'   # docker missing here
-ssh mb-primary 'sudo systemctl restart user@1000.service'
-ssh mb-primary 'systemd-run --user --wait --pipe --quiet docker info --format "{{.ServerVersion}}"'
+ssh pi1 'getent group docker'                      # user is a member
+ssh pi1 'systemd-run --user --wait --pipe --quiet /usr/bin/id'   # docker missing here
+ssh pi1 'sudo systemctl restart user@1000.service'
+ssh pi1 'systemd-run --user --wait --pipe --quiet docker info --format "{{.ServerVersion}}"'
 ```
 
 **Permanent fix.** Documented here; the timer fix in §7 also helps. After the
@@ -408,7 +408,7 @@ restart the self-heal reports `deployment healthy; no action needed` every
 
 ---
 
-## 9. mb-primary deployment issues (fresh host)
+## 9. pi1 deployment issues (fresh host)
 
 ### 9a. setup refused to create bind-mount volumes on a fresh host
 
@@ -445,11 +445,11 @@ user's `~/.docker` was also root-owned.
 **Manual fix.**
 
 ```sh
-ssh mb-primary 'sudo mkdir -p /usr/local/lib/docker/cli-plugins && \
+ssh pi1 'sudo mkdir -p /usr/local/lib/docker/cli-plugins && \
   sudo ln -sf /usr/libexec/docker/cli-plugins/docker-compose \
     /usr/local/lib/docker/cli-plugins/docker-compose'
-ssh mb-primary 'sudo chown -R user:user /home/user/.docker'
-ssh mb-primary 'docker compose version'
+ssh pi1 'sudo chown -R user:user /home/user/.docker'
+ssh pi1 'docker compose version'
 ```
 
 ### 9c. `jq: command not found` during setup
@@ -460,7 +460,7 @@ even though the app returns valid JSON.
 **Manual fix.**
 
 ```sh
-ssh mb-primary 'sudo apt-get update -qq && sudo apt-get install -y jq'
+ssh pi1 'sudo apt-get update -qq && sudo apt-get install -y jq'
 ```
 
 ### 9d. PostgreSQL restart loop: `mkdir: cannot create directory '/var/lib/postgresql': Permission denied`
@@ -472,8 +472,8 @@ uid 999) to the target host's `postgres` user (uid 988 on the Pi).
 **Manual fix.**
 
 ```sh
-ssh mb-primary 'sudo chown -R 999:999 /media/cloud_storage/musicbrainz/pgdata'
-ssh mb-primary 'docker restart musicbrainz-docker-db-1'
+ssh pi1 'sudo chown -R 999:999 /media/cloud_storage/musicbrainz/pgdata'
+ssh pi1 'docker restart musicbrainz-docker-db-1'
 ```
 
 For future copies, add `--numeric-ids` to the rsync command.
@@ -486,12 +486,12 @@ holding the flock on `$DATA_DIR/setup.lock`.
 **Manual fix.**
 
 ```sh
-ssh mb-primary 'ps -ef | grep "[s]etup-musicbrainz"'
-ssh mb-primary 'kill <pids>'
-ssh mb-primary 'flock -n /media/cloud_storage/musicbrainz/setup.lock -c true && echo LOCK_FREE'
+ssh pi1 'ps -ef | grep "[s]etup-musicbrainz"'
+ssh pi1 'kill <pids>'
+ssh pi1 'flock -n /media/cloud_storage/musicbrainz/setup.lock -c true && echo LOCK_FREE'
 ```
 
-### 9f. One pending row blocked mb-primary's verify forever
+### 9f. One pending row blocked pi1's verify forever
 
 **Symptom.** `verify --scope full` failed with
 `Live indexing cannot make progress: all 1 pending change(s) exhausted their
@@ -504,12 +504,12 @@ release entity with 331,056 dependent rows, exceeding the indexer's
 **Manual fix.**
 
 ```sh
-ssh mb-primary 'cd /home/user/src/repos/musicbrainz-docker && docker compose exec -T db \
+ssh pi1 'cd /home/user/src/repos/musicbrainz-docker && docker compose exec -T db \
   psql -U musicbrainz -d musicbrainz_db -c \
   "SELECT seqid, tablename, op, attempts, left(failure_reason,200) FROM sir.pending_data WHERE attempts >= 4"'
 # delete the single row (safe: it is one alias index op; the entity is
 # re-touched by future edits), or raise index_limit in default/indexer.ini
-ssh mb-primary 'cd /home/user/src/repos/musicbrainz-docker && docker compose exec -T db \
+ssh pi1 'cd /home/user/src/repos/musicbrainz-docker && docker compose exec -T db \
   psql -U musicbrainz -d musicbrainz_db -c \
   "DELETE FROM sir.pending_data WHERE seqid = 423224950"'
 ```
@@ -618,7 +618,7 @@ cat local/state/self-heal-consecutive-failures local/state/self-heal-last-wipe
    `collections.api.async.timeout` override exists for that reason.
 5. **The self-heal counter is a tripwire.** Three consecutive failed verifies
    trigger a wipe. If you are doing maintenance, stop the timer first.
-6. **mb-primary is a peer, not a replica of localhost.** Each host replicates
+6. **pi1 is a peer, not a replica of localhost.** Each host replicates
    independently from upstream; small differences in sequence are expected.
 
 ---
@@ -716,10 +716,10 @@ git rebase upstream/master      # our commits apply on top of the new release
 
 (As of 2026-10-16, upstream master == our base `7536deb`; nothing to rebase.)
 
-**Deploy to mb-primary** (after any repo change):
+**Deploy to pi1** (after any repo change):
 
 ```sh
-./deploy-musicbrainz mb-primary /home/user/src/repos/musicbrainz-docker \
+./deploy-musicbrainz pi1 /home/user/src/repos/musicbrainz-docker \
   "$(head -1 local/secrets/metabrainz_access_token)" /media/cloud_storage/musicbrainz
 ```
 
@@ -728,7 +728,7 @@ git rebase upstream/master      # our commits apply on top of the new release
 - It rsyncs the repo (excludes `.git/`, `local/`, data dirs; ships `handoff.md`
   and `debug-log.md`) and runs `setup-musicbrainz` on the target.
 - Every setup run recomputes `.env`'s `COMPOSE_FILE` for that host
-  (mb-primary adds `compose/db-own-build.yml` because arm64 has no prebuilt db image);
+  (pi1 adds `compose/db-own-build.yml` because arm64 has no prebuilt db image);
   the rsync of `.env` is therefore harmless.
 
 **Idempotency guarantees (no big re-downloads).** With the existing data root
@@ -743,9 +743,9 @@ Watch the log for the skip lines and for `Compose files configured:` to confirm
 the per-host list. After a deploy, run `./verify-musicbrainz --scope full` on
 the target.
 
-**Verified (mb-primary refresh, 2026-10-17).** The redeploy ran exactly this way:
+**Verified (pi1 refresh, 2026-10-17).** The redeploy ran exactly this way:
 setup logged "Live data mode: pgdata=1, mqdata=1, solrdata=1" (no import, no
-re-seeding), rebuilt only the arm64 PostgreSQL image, recomputed mb-primary's 7-file
+re-seeding), rebuilt only the arm64 PostgreSQL image, recomputed pi1's 7-file
 `COMPOSE_FILE`, left `db`/`search`/`valkey` running (only the web container was
 recreated), and the final `verify --scope full` passed (replication 16h old
 within the 30h window, upstream probe OK; sole warning: "3 pending change(s)

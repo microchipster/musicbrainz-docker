@@ -6,15 +6,19 @@ You are taking over the MusicBrainz mirror deployment that runs this repository:
 
 | Host | Role | SSH | Repo path | Data root |
 |---|---|---|---|---|
-| `mb-primary` | **Primary mirror** (Raspberry Pi 5) | `ssh mb-primary` (passwordless, sudo works) | `~/src/repos/musicbrainz-docker` — **no git checkout**, deployed by rsync | `/media/cloud_storage/musicbrainz` |
+| `pi1` | **Primary mirror** (Raspberry Pi 5) | `ssh pi1` (passwordless, sudo works) | `~/src/repos/musicbrainz-docker` — **no git checkout**, deployed by rsync | `/media/cloud_storage/musicbrainz` |
 | `standby` | Standby (replication + search) | `ssh standby` | `~/src/repos/musicbrainz-docker` | `/media/cloud_storage/musicbrainz` |
 | `guava` / `localhost` | **Development workstation — not a mirror** | local `user` | `/home/user/src/repos/musicbrainz-docker` | none |
 
-`mb-primary` runs the five containers (`db`, `search`, `musicbrainz`, `indexer`, `valkey`), the replication pipeline, and the self-heal monitoring. It serves the live API/web on port 5000; `vpnctl` publishes `musicbrainz.example.com` to `mb-primary:5000` with `standby:5000` as the upstream backup. Local apps such as `music-recommender` consume `/ws/2` from it.
+`pi1` runs the five containers (`db`, `search`, `musicbrainz`, `indexer`, `valkey`), the replication pipeline, and the self-heal monitoring. It serves the live API/web on port 5000; `vpnctl` publishes `musicbrainz.example.com` to `pi1:5000` with `standby:5000` as the upstream backup. Local apps such as `music-recommender` consume `/ws/2` from it.
 
-> **Do not run this stack on `guava`/`studio`.** It is a development machine. Production belongs on `mb-primary`, `standby`, `nuc`, or `media`. If a stack or self-heal timer is found running there, stop it: `systemctl --user disable --now musicbrainz-selfheal.timer` and `docker compose down`.
+> **Do not run this stack on `guava`/`studio`.** It is a development machine. Production belongs on `pi1`, `standby`, `nuc`, or `media`. If a stack or self-heal timer is found running there, stop it: `systemctl --user disable --now musicbrainz-selfheal.timer` and `docker compose down`.
 
 > **If you only read one thing:** the system monitors and heals itself (a user-level systemd timer runs `verify-musicbrainz` + `scripts/self-heal.sh` every 30 minutes). Your job in steady state is: glance at `local/state/self-heal.log`, run a full verify now and then, and know how to rebuild the search index from backups when it is ever needed (§7). Everything painful we've already lived through is written down in `debug-log.md`.
+
+> **Host naming (2026-12-24):** the primary mirror host formerly documented as `mb-primary` is now **`pi1`** (`192.168.50.155`, mesh `10.13.13.14`). `ssh pi1` works; the `mb-primary` SSH alias is retired. Historical entries below use `pi1` after this rename.
+
+> **Replication egress note (2026-12-24):** home egress to `metabrainz.org:443` TLS-resets (`unexpected eof`) while `proxy3` can reach it. On `pi1`, the musicbrainz container therefore takes `https_proxy`/`HTTPS_PROXY` from `local/compose/replication-proxy.yml` (`http://192.168.50.119:18082`), fed by media `mb-proxy-tunnel.service` (SSH `-L 0.0.0.0:18082:127.0.0.1:18080 proxy3`) and proxy3 `mb-connect-proxy.service` (`mb_connect_proxy.py 18080`). Remove that override if direct upstream TLS recovers.
 
 ---
 
@@ -101,7 +105,7 @@ project file list lives in `.env` as `COMPOSE_FILE`.)
 - `compose/live-indexing-search.yml` — wiring for SIR live indexing,
 - `local/compose/bind-mounts.yml` — the data-root bind volumes (host-specific),
 - `local/compose/resource-limits.yml` — memory/CPU limits (host-specific),
-- `compose/db-own-build.yml` — **mb-primary only** (it builds its own db image).
+- `compose/db-own-build.yml` — **pi1 only** (it builds its own db image).
 
 ### Volumes / data root
 
@@ -135,11 +139,11 @@ since 2026-03).
   - `upstream` → `metabrainz/musicbrainz-docker` (source of server-release upgrades).
 - Rollback points: branches `backup/pre-cleanup-de6e226`, `backup/pre-fullsquash-e8a8b80`, `backup/pre-squash-dcc6004`.
 - Untracked docs at repo root: `debug-log.md` (incident log), `handoff.md` (this file). Decide whether to commit them or keep them local.
-- **`mb-primary` has no git checkout.** Deploys are done by rsync + remote setup:
+- **`pi1` has no git checkout.** Deploys are done by rsync + remote setup:
 
 ```bash
 cd ~/src/repos/musicbrainz-docker
-./deploy-musicbrainz mb-primary ~/src/repos/musicbrainz-docker \
+./deploy-musicbrainz pi1 ~/src/repos/musicbrainz-docker \
     "$(head -1 local/secrets/metabrainz_access_token)" \
     /media/cloud_storage/musicbrainz
 ```
@@ -218,7 +222,7 @@ command docker compose ps
 df -h /media/cloud_storage /         # keep an eye on both
 ```
 
-Monthly: check replication lag on both hosts (see §1 SQL), confirm `mb-primary` passes verify, review the
+Monthly: check replication lag on both hosts (see §1 SQL), confirm `pi1` passes verify, review the
 `debug-log.md` "routine runbook" if anything was unusual, and export a cold snapshot of `pgdata` +
 `solrdump` if you have off-host storage.
 
@@ -227,7 +231,7 @@ Monthly: check replication lag on both hosts (see §1 SQL), confirm `mb-primary`
 ```bash
 command docker compose exec -T db psql -U musicbrainz -d musicbrainz_db -At -c \
   "SELECT current_replication_sequence, last_replication_date FROM replication_control;"
-# expect: a sequence comparable to mb-primary's, last_replication_date within ~24-30h
+# expect: a sequence comparable to pi1's, last_replication_date within ~24-30h
 ```
 
 If it is stale: the self-heal timer will catch it (Tier 1) at the next tick. To force now:
@@ -265,7 +269,7 @@ or webpack asset build); (c) do such changes during the day, **not** right befor
 | Web down / 500s | `docker compose logs --tail 100 musicbrainz` | fresh container? it re-runs the webpack asset build (~1–2 min HTTP 000). After that, check secrets/db. |
 | `No such container: <hash>_musicbrainz-docker-<svc>-1` during a recreate | `docker ps -a | grep '_musicbrainz'` | Docker rename race: re-run the same `docker compose up -d <svc>`; it succeeds on retry. |
 | Postgres not accepting connections right after a restart | `docker compose logs --tail 30 db` | Crash recovery ("Consistent recovery state has not been yet reached") — wait; "database system is ready to accept connections" then proceed. |
-| `mb-primary` unreachable | — | Primary continues unaffected; fix mb-primary when possible; mb-primary catches up via replication + its own `solrdump` if a search rebuild is needed. |
+| `pi1` unreachable | — | Primary continues unaffected; fix pi1 when possible; pi1 catches up via replication + its own `solrdump` if a search rebuild is needed. |
 | Disk pressure | `df -h /media/cloud_storage` | `solrdump` archives can be regenerated; `docker system prune` for old images; see §6. |
 
 ---
@@ -279,27 +283,27 @@ The mirror host runs resource limits via `local/compose/resource-limits.yml` (lo
 `-Dcollections.api.async.timeout=3600000` (1 h — required for large async restores); `musicbrainz` 1.5 G
 with `MUSICBRAINZ_SERVER_PROCESSES=4`; `indexer` 1 G; `valkey` 256 M. All with `memswap_limit = mem_limit`.
 
-**mb-primary** (Pi 5 / 8 GiB, coexists with yacy ~2–3.4 GB): `db` 1 G + `shared_buffers=512MB`; `search` 2 G /
+**pi1** (Pi 5 / 8 GiB, coexists with yacy ~2–3.4 GB): `db` 1 G + `shared_buffers=512MB`; `search` 2 G /
 heap 1 g; `musicbrainz` 700 M / 3 workers; `indexer` 500 M; `valkey` 128 M.
 
 Swap: **localhost** uses an 8 G zram device (`/etc/systemd/zram-generator.conf`: `zram0`, `zram-size =
-min(ram/2, 8192)`, `zstd`, priority 100) plus an 8 G `/swap.img`; **mb-primary** has a 4 G zram + an 11 G swapfile.
+min(ram/2, 8192)`, `zstd`, priority 100) plus an 8 G `/swap.img`; **pi1** has a 4 G zram + an 11 G swapfile.
 zram compresses cold pages in RAM — it prevents disk thrash but does not reduce usage.
 
-**mb-primary kernel caveat (important):** its memory cgroup controller was disabled by `cgroup_disable=memory`
+**pi1 kernel caveat (important):** its memory cgroup controller was disabled by `cgroup_disable=memory`
 baked into the Raspberry Pi 5 device tree (`/boot/firmware/bcm2712-rpi-5-b.dtb`). We removed it on
 2026-09-22 (backup: `bcm2712-rpi-5-b.dtb.bak-2026-09-22`, edit via `fdtput`), which is what makes the
 `mem_limit`s enforceable at all. **Kernel/firmware upgrades regenerate DTBs and can silently reintroduce
-it** → after any mb-primary kernel update check:
+it** → after any pi1 kernel update check:
 
 ```bash
-ssh mb-primary 'cat /proc/cmdline; cat /sys/fs/cgroup/cgroup.controllers'
+ssh pi1 'cat /proc/cmdline; cat /sys/fs/cgroup/cgroup.controllers'
 # must NOT contain cgroup_disable=memory; controllers must include "memory"
 ```
 
-and re-apply the DTB edit if needed (see `debug-log.md` §9). Without it, all container limits on mb-primary are inert.
+and re-apply the DTB edit if needed (see `debug-log.md` §9). Without it, all container limits on pi1 are inert.
 
-**mb-primary yacy:** heap is set in `/media/cloud_storage/yacy_search_server/DATA/SETTINGS/yacy.conf`
+**pi1 yacy:** heap is set in `/media/cloud_storage/yacy_search_server/DATA/SETTINGS/yacy.conf`
 (`javastart_Xmx=Xmx2g`), but yacy is deployed by a **separate deployment manager** (vpnctl,
 `~/.local/share/vpnctl/apps/yacy/docker-compose.yml`) — the heap change must also be made there, or the
 next redeploy of that app will revert it. (Pending chore as of handoff.)
@@ -379,7 +383,7 @@ If the archives are stale/older than the DB, that is fine: live indexing catches
    in this repo's setup code; see `debug-log.md` §2 and the drafts in `local/bug-reports/`.
 8. **Don't run big things in parallel with the nightly replication** (03:00 UTC onward). The DB will
    still be consistent but everything takes longer.
-9. Time zones: containers run **UTC**; localhost host clock is **PDT (UTC-7)**; mb-primary host clock is
+9. Time zones: containers run **UTC**; localhost host clock is **PDT (UTC-7)**; pi1 host clock is
    **BST (UTC+1)**. Logs mix these — convert before comparing timestamps.
 10. **The self-heal timer re-arms itself during a manual rebuild.** `setup-musicbrainz` re-installs the
     monitor mid-run, so the timer fires again and verify legitimately fails until the rebuild finishes.
@@ -399,8 +403,8 @@ Everything below is written up with exact commands in **`debug-log.md`** (14 sec
 5. `verify` false failures (`*:*` dismax queries, release "ghosts", app-side 5 s timeout) → the current gate semantics.
 6. Tier-2 false positive during replication catch-up → `replication_running()` guard (`a8dedc6`).
 7. Self-heal timer silently died after a user-manager restart → `OnCalendar` wall-clock schedule (`fad0ad1`).
-8. mb-primary self-heal hit `docker: permission denied` → `systemctl --user restart` after docker group changes.
-9. mb-primary deployment fixes (fresh-host volumes, compose plugin, `jq`, pgdata ownership, stale setup lock).
+8. pi1 self-heal hit `docker: permission denied` → `systemctl --user restart` after docker group changes.
+9. pi1 deployment fixes (fresh-host volumes, compose plugin, `jq`, pgdata ownership, stale setup lock).
 10. **2026-10-15:** a Tier-2 rebuild aborted mid-stream on the docker rename race, leaving Solr empty;
     replicated here as the "recover now" rebuild that completed during this handoff. Lesson recorded:
     don't change compose config right before a rebuild.
@@ -416,14 +420,14 @@ Everything below is written up with exact commands in **`debug-log.md`** (14 sec
 
 ## 10. Handover checklist
 
-- [ ] SSH access to both hosts (mb-primary passwordless + sudo), local `user` account on the primary.
-- [ ] Transfer `local/secrets/metabrainz_access_token` (mirror replication token) **securely**; same token on mb-primary. Treat it like a password.
+- [ ] SSH access to both hosts (pi1 passwordless + sudo), local `user` account on the primary.
+- [ ] Transfer `local/secrets/metabrainz_access_token` (mirror replication token) **securely**; same token on pi1. Treat it like a password.
 - [ ] GitHub access to `microchipster/musicbrainz-docker` fork (or create your own fork and push there); decide the fate of `origin` (git.underzsea.com).
-- [ ] Access to the deployment manager (vpnctl) that owns mb-primary's auxiliary services (yacy etc.).
+- [ ] Access to the deployment manager (vpnctl) that owns pi1's auxiliary services (yacy etc.).
 - [ ] Read `debug-log.md` §10 (routine runbook) and §11 (operating lessons) once, end to end.
 - [ ] Confirm both hosts pass `./verify-musicbrainz --scope full`.
 - [ ] Snapshot `pgdata` + `solrdump` to your own backup storage once.
-- [ ] Pending chores: yacy heap in the vpnctl config (mb-primary); re-check the mb-primary DTB after kernel upgrades; decide whether `debug-log.md`/`handoff.md` get committed; optionally delete `/var/tmp/tmp-archive-2026-09-21`.
+- [ ] Pending chores: yacy heap in the vpnctl config (pi1); re-check the pi1 DTB after kernel upgrades; decide whether `debug-log.md`/`handoff.md` get committed; optionally delete `/var/tmp/tmp-archive-2026-09-21`.
 
 ## 11. Cheat sheet
 
@@ -450,8 +454,8 @@ systemctl --user stop  musicbrainz-selfheal.timer           # during manual work
 # logs
 command docker compose logs --tail 100 musicbrainz|indexer|search|db
 
-# deploy to mb-primary
-./deploy-musicbrainz mb-primary ~/src/repos/musicbrainz-docker "$(head -1 local/secrets/metabrainz_access_token)" /media/cloud_storage/musicbrainz
+# deploy to pi1
+./deploy-musicbrainz pi1 ~/src/repos/musicbrainz-docker "$(head -1 local/secrets/metabrainz_access_token)" /media/cloud_storage/musicbrainz
 ```
 
 Welcome aboard — the machines are well-behaved once you know their habits. Read `debug-log.md`; it is
@@ -470,7 +474,7 @@ RDB snapshots, but it's currently unable to persist to disk..."
 
 `valkey` was pinned at exactly `mem_limit: 128m`, so the RDB fork never had
 room and every cache write threw; workers blocked on the cache rather than the
-DB. It is a pure cache, so `local/compose/resource-limits.mb-primary.yml` now gives it
+DB. It is a pure cache, so `local/compose/resource-limits.pi1.yml` now gives it
 384m, `--save ""` and `allkeys-lru` at 256m. The musicbrainz web cap went
 1536m -> 2560m for the same reason four workers were already over the old limit
 (`search` gives back 0.5 G; Solr sits at 1.3 G of 3 G).

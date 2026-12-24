@@ -4,7 +4,8 @@ export TERM
 gray="$(tput setaf 8 || echo "")"
 reset="$(tput sgr0 || echo "")"
 PS4="${gray-}"'+(${BASH_SOURCE[0]}:${LINENO}): ${FUNCNAME[0]:+${FUNCNAME[0]}(): }'"${reset-}"
-set -euxo pipefail
+set -euo pipefail
+# Keep xtrace off: this script receives the replication token as $1.
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
