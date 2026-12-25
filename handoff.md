@@ -304,9 +304,10 @@ ssh pi1 'cat /proc/cmdline; cat /sys/fs/cgroup/cgroup.controllers'
 and re-apply the DTB edit if needed (see `debug-log.md` §9). Without it, all container limits on pi1 are inert.
 
 **pi1 yacy:** heap is set in `/media/cloud_storage/yacy_search_server/DATA/SETTINGS/yacy.conf`
-(`javastart_Xmx=Xmx2g`), but yacy is deployed by a **separate deployment manager** (vpnctl,
-`~/.local/share/vpnctl/apps/yacy/docker-compose.yml`) — the heap change must also be made there, or the
-next redeploy of that app will revert it. (Pending chore as of handoff.)
+(`javastart_Xmx=Xmx1500m` as of 2026-12-25), and the separate vpnctl compose
+(`~/.local/share/vpnctl/apps/yacy/docker-compose.yml`) limits yacy to 1 CPU and ~3.5 GiB.
+`vpnctl-yacy-heal.timer` is active; historical drift to 8 GiB heap was fixed 2026-12-25. If a
+future redeploy changes it, update both yacy.conf and the vpnctl compose.
 
 History: localhost tuning (2026-09) took the host from ~23 Gi used to ~19 Gi; old `/tmp` artifacts were
 archived to `/var/tmp/tmp-archive-2026-09-21/` (deletable).
