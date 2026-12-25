@@ -427,7 +427,8 @@ Everything below is written up with exact commands in **`debug-log.md`** (14 sec
 - [ ] Read `debug-log.md` §10 (routine runbook) and §11 (operating lessons) once, end to end.
 - [ ] Confirm both hosts pass `./verify-musicbrainz --scope full`.
 - [ ] Snapshot `pgdata` + `solrdump` to your own backup storage once.
-- [ ] Pending chores: yacy heap in the vpnctl config (pi1); re-check the pi1 DTB after kernel upgrades; decide whether `debug-log.md`/`handoff.md` get committed; optionally delete `/var/tmp/tmp-archive-2026-09-21`.
+- [ ] Pending chores: re-check the pi1 DTB after kernel upgrades; decide whether `debug-log.md`/`handoff.md` get committed; optionally delete `/var/tmp/tmp-archive-2026-09-21`.
+- [x] pi1 yacy heap in vpnctl config (done 2026-12-25: 1 CPU / 3.5 GiB container, `-Xmx1500m`; heal timer active). pi1 rebooted overnight 2026-12-24/25 under memory pressure; persistent journald enabled (128M); temp ~79 °C with soft-temp-limit flag seen — check cooling if it recurs.
 
 ## 11. Cheat sheet
 
